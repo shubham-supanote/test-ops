@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ops & Admin Tracker Dashboard</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- React & ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- PropTypes (Required peer dependency for Recharts UMD) -->
+    <script src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js"></script>
+
+    <!-- Recharts for Data Visualization (Pinned to a stable UMD version) -->
+    <script src="https://unpkg.com/recharts@2.1.9/umd/Recharts.js"></script>
+    
+    <!-- PapaParse for CSV parsing -->
+    <script src="https://unpkg.com/papaparse@5.4.1/papaparse.min.js"></script>
+
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+        .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useMemo, useCallback, useRef, useEffect } = React;
+        const { 
+            BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, 
+            LineChart, Line
+        } = Recharts;
+
+        // --- SVGs ---
+        const UploadIcon = () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mx-auto h-12 w-12 text-slate-400"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>;
+        const ActivityIcon = () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>;
+        const UsersIcon = () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>;
+        const FileTextIcon = () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>;
+        const TrashIcon = () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>;
+        const FilterIcon = () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>;
+        const ChartBarIcon = () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>;
+
+        const MULTI_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316', '#84cc16', '#14b8a6', '#6366f1', '#a855f7', '#f43f5e', '#0ea5e9', '#64748b'];
+
+        // --- Helper Functions ---
+        const cleanInsuranceName = (ins) => {
+            if (!ins || ins.trim() === '') return 'Unknown/Self-Pay';
+            const lower = ins.toLowerCase();
+            if (lower.includes('medicare')) return 'Medicare';
+            if (lower.includes('medicaid')) return 'Medicaid';
+            if (lower.includes('blue cross') || lower.includes('bcbs')) return 'BCBS';
+            if (lower.includes('tricare')) return 'Tricare';
+            if (lower.includes('cigna')) return 'Cigna';
+            if (lower.includes('aetna')) return 'Aetna';
+            if (lower.includes('united') || lower.includes('uhc')) return 'UnitedHealthcare';
+            if (lower.includes('ambetter')) return 'Ambetter';
+            if (lower.includes('humana')) return 'Humana';
+            
+            // Instead of clumping everything else into 'Commercial / Other', 
+            // return the actual insurance name so it shows up in your filters and charts.
+            return ins.trim();
+        };
+
+        const parseDateString = (dateStr) => {
+            if (!dateStr) return null;
+            const d = new Date(dateStr);
+            return isNaN(d.getTime()) ? null : d;
+        };
+
+        // Aggressively normalize provider names to merge duplicates
+        const normalizeProviderName = (name) => {
+            if (!name || name.trim() === '') return 'Unassigned';
+            let cleaned = name.replace(/^(dr\.|dr\s)/i, '')
+                              .replace(/,\s*([A-Z]+)+$/i, '') 
+                              .trim()
+                              .toLowerCase()
+                              .replace(/\s+/g, ' ');
+            cleaned = cleaned.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+            return cleaned || 'Unassigned';
+        };
+
+        // Format Date to YYYY-MM-DD for input fields
+        const formatDateForInput = (date) => {
+            if (!date) return '';
+            const yyyy = date.getFullYear();
+            const mm = String(date.getMonth() + 1).padStart(2, '0');
+            const dd = String(date.getDate()).padStart(2, '0');
+            return `${yyyy}-${mm}-${dd}`;
+        };
+
+        // --- Main Application ---
+        const App = () => {
+            const [data, setData] = useState([]);
+            
+            // --- Global Filter States ---
+            const [companyFilter, setCompanyFilter] = useState('All');
+            const [providerFilter, setProviderFilter] = useState('All');
+            const [payerFilter, setPayerFilter] = useState('All');
+            const [payerIdFilter, setPayerIdFilter] = useState('');
+            const [datePreset, setDatePreset] = useState('All Time');
+            const [startDateFilter, setStartDateFilter] = useState('');
+            const [endDateFilter, setEndDateFilter] = useState('');
+            
+            // --- Chart States ---
+            const [trendBreakdown, setTrendBreakdown] = useState('Total'); // Total, Company, Provider, Payer
+            const [payerChartOrg, setPayerChartOrg] = useState('All'); // Local filter for Payer Chart
+
+            const [isDragging, setIsDragging] = useState(false);
+            const fileInputRef = useRef(null);
+
+            // --- Data Processing ---
+            const processData = (results, filename) => {
+                let company = 'Other';
+                if (filename.toLowerCase().includes('lodestone')) company = 'Lodestone';
+                if (filename.toLowerCase().includes('glhcs')) company = 'GLHCS';
+
+                const parsedRows = results.data
+                    .map((row, index) => {
+                        const cleanRow = {};
+                        for (const key in row) {
+                            if (row[key] !== null && row[key] !== undefined) {
+                                const cleanKey = key.replace(/[\n\r]+/g, ' ').replace(/\s{2,}/g, ' ').trim().toLowerCase();
+                                cleanRow[cleanKey] = row[key];
+                            }
+                        }
+
+                        const apptDateStr = cleanRow['appointment date'] || cleanRow['start time'] || cleanRow['date'] || '';
+                        const notesDateStr = cleanRow['notes uploaded date'] || cleanRow['verification date'] || '';
+                        const providerRaw = cleanRow['rendering provider'] || cleanRow['provider'] || '';
+                        const patient = cleanRow['patient name'] || cleanRow['patient'] || '';
+                        const insuranceStr = cleanRow['primary insurance'] || cleanRow['insurance'] || '';
+                        const payerIdStr = cleanRow['primary insurance id'] || cleanRow['insurance id'] || cleanRow['member id'] || '';
+                        const callNotesStr = cleanRow['call notes'] || cleanRow['patient notes'] || cleanRow['notes'] || '';
+                        const status = cleanRow['status'] || 'Completed';
+
+                        const apptDate = parseDateString(apptDateStr);
+                        const notesDate = parseDateString(notesDateStr);
+                        let tat = null;
+
+                        if (apptDate && notesDate) {
+                            tat = (notesDate.getTime() - apptDate.getTime()) / (1000 * 3600 * 24);
+                            tat = Math.round(tat * 10) / 10; 
+                            if (tat < 0) tat = 0; 
+                        }
+
+                        const isNoteMissing = callNotesStr.trim().length < 20;
+
+                        return {
+                            id: `${company}-${Date.now()}-${index}`,
+                            company,
+                            patient: String(patient).trim() || 'Unknown',
+                            provider: normalizeProviderName(providerRaw),
+                            insurance: cleanInsuranceName(insuranceStr),
+                            rawInsurance: insuranceStr,
+                            payerId: String(payerIdStr).trim(),
+                            callNotes: callNotesStr,
+                            isNoteMissing,
+                            apptDateStr: String(apptDateStr).trim(),
+                            apptDate,
+                            notesDateStr,
+                            notesDate,
+                            tat,
+                            status
+                        };
+                    })
+                    .filter(row => row.patient !== 'Unknown' && row.apptDateStr !== '');
+
+                setData(prev => [...prev, ...parsedRows]);
+            };
+
+            // --- File Handlers ---
+            const handleFileUpload = (event) => {
+                const files = event.target.files;
+                Array.from(files).forEach(file => {
+                    Papa.parse(file, { header: true, skipEmptyLines: true, complete: (results) => processData(results, file.name) });
+                });
+                if (fileInputRef.current) fileInputRef.current.value = '';
+            };
+
+            const onDragOver = (e) => { e.preventDefault(); setIsDragging(true); };
+            const onDragLeave = () => setIsDragging(false);
+            const onDrop = (e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                const files = e.dataTransfer.files;
+                Array.from(files).forEach(file => {
+                    if (file.type === "text/csv" || file.name.endsWith('.csv')) {
+                        Papa.parse(file, { header: true, skipEmptyLines: true, complete: (results) => processData(results, file.name) });
+                    } else alert("Please upload CSV files only.");
+                });
+            };
+
+            // --- Filter Lists ---
+            const uniqueProviders = useMemo(() => {
+                const groups = new Set(data.map(d => d.provider));
+                return ['All', ...Array.from(groups).sort()];
+            }, [data]);
+
+            const uniquePayerGroups = useMemo(() => {
+                const groups = new Set(data.map(d => d.insurance));
+                return ['All', ...Array.from(groups).sort()];
+            }, [data]);
+
+            // --- Date Preset Logic ---
+            const handleDatePresetChange = (e) => {
+                const preset = e.target.value;
+                setDatePreset(preset);
+                
+                if (preset === 'All Time') {
+                    setStartDateFilter('');
+                    setEndDateFilter('');
+                    return;
+                }
+
+                const end = new Date();
+                let start = new Date();
+
+                if (preset === 'Last 7 Days') {
+                    start.setDate(end.getDate() - 7);
+                } else if (preset === 'Last 30 Days') {
+                    start.setDate(end.getDate() - 30);
+                } else if (preset === 'This Month') {
+                    start = new Date(end.getFullYear(), end.getMonth(), 1);
+                } else if (preset === 'Custom') {
+                    return; 
+                }
+
+                setStartDateFilter(formatDateForInput(start));
+                setEndDateFilter(formatDateForInput(end));
+            };
+
+            const handleCustomDateChange = (setter) => (e) => {
+                setDatePreset('Custom');
+                setter(e.target.value);
+            };
+
+            // --- Filter Data Application ---
+            const filteredData = useMemo(() => {
+                let startObj = startDateFilter ? new Date(startDateFilter) : null;
+                let endObj = endDateFilter ? new Date(endDateFilter) : null;
+                
+                if (startObj) startObj.setHours(0,0,0,0);
+                if (endObj) endObj.setHours(23,59,59,999);
+
+                return data.filter(d => {
+                    if (companyFilter !== 'All' && d.company !== companyFilter) return false;
+                    if (providerFilter !== 'All' && d.provider !== providerFilter) return false;
+                    if (payerFilter !== 'All' && d.insurance !== payerFilter) return false;
+                    if (payerIdFilter && !d.payerId.toLowerCase().includes(payerIdFilter.toLowerCase())) return false;
+                    if (startObj && d.apptDate && d.apptDate < startObj) return false;
+                    if (endObj && d.apptDate && d.apptDate > endObj) return false;
+                    return true;
+                });
+            }, [data, companyFilter, providerFilter, payerFilter, payerIdFilter, startDateFilter, endDateFilter]);
+
+            // --- Computed Metrics (using filtered data) ---
+            const metrics = useMemo(() => {
+                if (filteredData.length === 0) return null;
+
+                const missingNotesCount = filteredData.filter(d => d.isNoteMissing).length;
+                const activeProvidersCount = new Set(filteredData.map(d => d.provider)).size;
+                const avgApptsPerProvider = activeProvidersCount > 0 ? (filteredData.length / activeProvidersCount).toFixed(1) : 0;
+
+                // 1. Appointments by Provider
+                const apptsByProvider = {};
+                filteredData.forEach(d => {
+                    apptsByProvider[d.provider] = (apptsByProvider[d.provider] || 0) + 1;
+                });
+                const providerChart = Object.keys(apptsByProvider)
+                    .map(k => ({ provider: k, count: apptsByProvider[k] }))
+                    .sort((a, b) => b.count - a.count);
+
+                // 2. Appointments by Payer (Respecting Local Chart Filter)
+                const apptsByPayer = {};
+                filteredData.forEach(d => {
+                    if (payerChartOrg !== 'All' && d.company !== payerChartOrg) return; // Chart level filter
+                    apptsByPayer[d.insurance] = (apptsByPayer[d.insurance] || 0) + 1;
+                });
+                const payerChart = Object.keys(apptsByPayer)
+                    .map(k => ({ payer: k, count: apptsByPayer[k] }))
+                    .sort((a, b) => b.count - a.count);
+
+                // 3. Volume Trend (Date Level + Breakdowns)
+                const dailyData = {};
+                const breakdownKeys = new Set();
+
+                filteredData.forEach(d => {
+                    if (!d.apptDate) return;
+                    const dStr = `${d.apptDate.getFullYear()}-${String(d.apptDate.getMonth() + 1).padStart(2, '0')}-${String(d.apptDate.getDate()).padStart(2, '0')}`;
+                    
+                    if (!dailyData[dStr]) dailyData[dStr] = { date: dStr, Total: 0 };
+                    
+                    dailyData[dStr].Total += 1;
+
+                    if (trendBreakdown === 'Company') {
+                        const key = d.company;
+                        dailyData[dStr][key] = (dailyData[dStr][key] || 0) + 1;
+                        breakdownKeys.add(key);
+                    } else if (trendBreakdown === 'Provider') {
+                        const key = d.provider;
+                        dailyData[dStr][key] = (dailyData[dStr][key] || 0) + 1;
+                        breakdownKeys.add(key);
+                    } else if (trendBreakdown === 'Payer') {
+                        const key = d.insurance;
+                        dailyData[dStr][key] = (dailyData[dStr][key] || 0) + 1;
+                        breakdownKeys.add(key);
+                    }
+                });
+
+                const trendChart = Object.values(dailyData).sort((a, b) => new Date(a.date) - new Date(b.date));
+                const activeLines = trendBreakdown === 'Total' ? ['Total'] : Array.from(breakdownKeys);
+
+                return {
+                    totalVolume: filteredData.length,
+                    missingNotes: missingNotesCount,
+                    uniqueProviders: activeProvidersCount,
+                    avgApptsPerProvider,
+                    providerChart,
+                    payerChart,
+                    trendChart,
+                    activeLines
+                };
+            }, [filteredData, trendBreakdown, payerChartOrg]);
+
+            const clearFilters = () => {
+                setCompanyFilter('All');
+                setProviderFilter('All');
+                setPayerFilter('All');
+                setPayerIdFilter('');
+                setDatePreset('All Time');
+                setStartDateFilter('');
+                setEndDateFilter('');
+                setPayerChartOrg('All');
+            };
+
+            // --- UI Components ---
+            if (data.length === 0) {
+                return (
+                    <div className="min-h-screen flex items-center justify-center p-6 bg-slate-50">
+                        <div 
+                            className={`max-w-2xl w-full bg-white rounded-2xl border-2 border-dashed p-12 text-center transition-colors ${isDragging ? 'border-blue-500 bg-blue-50' : 'border-slate-300'}`}
+                            onDragOver={onDragOver}
+                            onDragLeave={onDragLeave}
+                            onDrop={onDrop}
+                        >
+                            <UploadIcon />
+                            <h2 className="mt-4 text-2xl font-semibold text-slate-800">Upload Data Sheets</h2>
+                            <p className="mt-2 text-slate-500">Drag and drop your Lodestone and GLHCS CSV files here, or click to select.</p>
+                            
+                            <input 
+                                type="file" 
+                                ref={fileInputRef} 
+                                onChange={handleFileUpload} 
+                                accept=".csv" 
+                                multiple 
+                                className="hidden" 
+                            />
+                            <button 
+                                onClick={() => fileInputRef.current.click()}
+                                className="mt-6 px-6 py-3 bg-blue-600 text-white font-medium rounded-lg hover:bg-blue-700 transition"
+                            >
+                                Select CSV Files
+                            </button>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="min-h-screen flex flex-col bg-slate-50">
+                    {/* Header with pill UI Restored */}
+                    <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between sticky top-0 z-20 shadow-sm">
+                        <div className="flex items-center gap-3">
+                            <div className="bg-blue-600 p-2 rounded-lg text-white">
+                                <ActivityIcon />
+                            </div>
+                            <h1 className="text-xl font-bold text-slate-800">Ops & Admin Tracker</h1>
+                        </div>
+                        
+                        <div className="flex items-center gap-4">
+                            {/* Restored Old UI Pill Buttons */}
+                            <div className="bg-slate-100 p-1 rounded-lg inline-flex hidden sm:flex">
+                                {['All', 'Lodestone', 'GLHCS'].map(company => (
+                                    <button 
+                                        key={company}
+                                        onClick={() => setCompanyFilter(company)}
+                                        className={`px-4 py-1.5 rounded-md text-sm font-medium transition ${companyFilter === company ? 'bg-white shadow-sm text-blue-600' : 'text-slate-500 hover:text-slate-700'}`}
+                                    >
+                                        {company}
+                                    </button>
+                                ))}
+                            </div>
+
+                            <input type="file" ref={fileInputRef} onChange={handleFileUpload} accept=".csv" multiple className="hidden" />
+                            <button 
+                                onClick={() => fileInputRef.current.click()}
+                                className="flex items-center gap-2 px-4 py-2 bg-slate-100 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-200 transition"
+                            >
+                                <UploadIcon className="w-4 h-4" /> Add More Data
+                            </button>
+                            <button 
+                                onClick={() => setData([])}
+                                className="flex items-center gap-2 px-3 py-2 text-red-600 hover:bg-red-50 text-sm font-medium rounded-lg transition"
+                                title="Clear all data"
+                            >
+                                <TrashIcon />
+                            </button>
+                        </div>
+                    </header>
+
+                    {/* Main Content */}
+                    <main className="flex-1 p-6 max-w-[1600px] mx-auto w-full space-y-6">
+                        
+                        {/* Unified Filters Bar (Removed Organization Dropdown) */}
+                        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col gap-4">
+                            <div className="flex items-center gap-2 font-semibold text-slate-800 border-b border-slate-100 pb-2">
+                                <FilterIcon /> Global Filters
+                            </div>
+                            
+                            <div className="flex flex-wrap gap-4 items-end">
+                                
+                                {/* Provider */}
+                                <div className="flex-1 min-w-[180px]">
+                                    <label className="block text-xs font-semibold text-slate-500 mb-1 uppercase tracking-wider">Provider</label>
+                                    <select 
+                                        className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2 outline-none font-medium"
+                                        value={providerFilter}
+                                        onChange={(e) => setProviderFilter(e.target.value)}
+                                    >
+                                        {uniqueProviders.map(p => <option key={p} value={p}>{p}</option>)}
+                                    </select>
+                                </div>
+
+                                {/* Payer Group */}
+                                <div className="flex-1 min-w-[160px]">
+                                    <label className="block text-xs font-semibold text-slate-500 mb-1 uppercase tracking-wider">Payer Group</label>
+                                    <select 
+                                        className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2 outline-none font-medium"
+                                        value={payerFilter}
+                                        onChange={(e) => setPayerFilter(e.target.value)}
+                                    >
+                                        {uniquePayerGroups.map(pg => <option key={pg} value={pg}>{pg}</option>)}
+                                    </select>
+                                </div>
+                                
+                                {/* Payer ID */}
+                                <div className="flex-1 min-w-[140px]">
+                                    <label className="block text-xs font-semibold text-slate-500 mb-1 uppercase tracking-wider">Payer / Member ID</label>
+                                    <input 
+                                        type="text" 
+                                        placeholder="Search..."
+                                        className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2 outline-none"
+                                        value={payerIdFilter}
+                                        onChange={(e) => setPayerIdFilter(e.target.value)}
+                                    />
+                                </div>
+
+                                {/* Date Range Preset */}
+                                <div className="w-40">
+                                    <label className="block text-xs font-semibold text-slate-500 mb-1 uppercase tracking-wider">Date Range</label>
+                                    <select 
+                                        className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2 outline-none font-medium"
+                                        value={datePreset}
+                                        onChange={handleDatePresetChange}
+                                    >
+                                        <option value="All Time">All Time</option>
+                                        <option value="Last 7 Days">Last 7 Days</option>
+                                        <option value="Last 30 Days">Last 30 Days</option>
+                                        <option value="This Month">This Month</option>
+                                        <option value="Custom">Custom...</option>
+                                    </select>
+                                </div>
+
+                                {/* Custom Dates */}
+                                <div className="w-36">
+                                    <label className="block text-xs font-semibold text-slate-500 mb-1 uppercase tracking-wider">Start Date</label>
+                                    <input 
+                                        type="date" 
+                                        className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2 outline-none"
+                                        value={startDateFilter}
+                                        onChange={handleCustomDateChange(setStartDateFilter)}
+                                    />
+                                </div>
+
+                                <div className="w-36">
+                                    <label className="block text-xs font-semibold text-slate-500 mb-1 uppercase tracking-wider">End Date</label>
+                                    <input 
+                                        type="date" 
+                                        className="w-full bg-slate-50 border border-slate-200 text-slate-700 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2 outline-none"
+                                        value={endDateFilter}
+                                        onChange={handleCustomDateChange(setEndDateFilter)}
+                                    />
+                                </div>
+
+                                <button 
+                                    onClick={clearFilters}
+                                    className="px-5 py-2 text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition h-[38px]"
+                                >
+                                    Reset
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* KPI Row */}
+                        {metrics ? (
+                            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex items-center gap-4">
+                                    <div className="p-3 bg-blue-50 text-blue-600 rounded-lg"><ActivityIcon /></div>
+                                    <div>
+                                        <p className="text-sm font-medium text-slate-500">Total Volume</p>
+                                        <h3 className="text-2xl font-bold text-slate-800">{metrics.totalVolume} <span className="text-sm font-normal text-slate-400">appts</span></h3>
+                                    </div>
+                                </div>
+                                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex items-center gap-4">
+                                    <div className="p-3 bg-indigo-50 text-indigo-600 rounded-lg"><ChartBarIcon /></div>
+                                    <div>
+                                        <p className="text-sm font-medium text-slate-500">Avg Appts / Provider</p>
+                                        <h3 className="text-2xl font-bold text-slate-800">{metrics.avgApptsPerProvider}</h3>
+                                    </div>
+                                </div>
+                                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex items-center gap-4">
+                                    <div className="p-3 bg-red-50 text-red-600 rounded-lg"><FileTextIcon /></div>
+                                    <div>
+                                        <p className="text-sm font-medium text-slate-500">Missing Notes</p>
+                                        <h3 className="text-2xl font-bold text-slate-800">{metrics.missingNotes} <span className="text-sm font-normal text-slate-400">appts</span></h3>
+                                    </div>
+                                </div>
+                                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex items-center gap-4">
+                                    <div className="p-3 bg-emerald-50 text-emerald-600 rounded-lg"><UsersIcon /></div>
+                                    <div>
+                                        <p className="text-sm font-medium text-slate-500">Active Providers</p>
+                                        <h3 className="text-2xl font-bold text-slate-800">{metrics.uniqueProviders}</h3>
+                                    </div>
+                                </div>
+                            </div>
+                        ) : (
+                            <div className="bg-white p-8 rounded-xl border border-slate-200 text-center text-slate-500">
+                                No data matches your current filters.
+                            </div>
+                        )}
+
+                        {/* Charts Area */}
+                        {metrics && (
+                            <>
+                                {/* Date-wise Trend Chart */}
+                                <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm h-[400px] flex flex-col">
+                                    <div className="flex justify-between items-center mb-4">
+                                        <h3 className="text-lg font-semibold text-slate-800">Daily Appointment Trend</h3>
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-sm text-slate-500 font-medium">Breakdown:</span>
+                                            <select 
+                                                className="bg-slate-50 border border-slate-200 text-slate-700 text-sm rounded-lg p-1.5 outline-none font-medium"
+                                                value={trendBreakdown}
+                                                onChange={(e) => setTrendBreakdown(e.target.value)}
+                                            >
+                                                <option value="Total">Overall</option>
+                                                <option value="Company">By Organization</option>
+                                                <option value="Payer">By Payer</option>
+                                                <option value="Provider">By Provider</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div className="flex-1 w-full min-h-0">
+                                        <ResponsiveContainer width="100%" height="100%">
+                                            <LineChart data={metrics.trendChart} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0"/>
+                                                <XAxis 
+                                                    dataKey="date" 
+                                                    axisLine={false} 
+                                                    tickLine={false} 
+                                                    tick={{fill: '#64748b', fontSize: 12}} 
+                                                    dy={10} 
+                                                    tickFormatter={(str) => {
+                                                        const parts = str.split('-');
+                                                        return parts.length === 3 ? `${parts[1]}/${parts[2]}` : str;
+                                                    }}
+                                                />
+                                                <YAxis axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
+                                                <Tooltip 
+                                                    contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
+                                                />
+                                                <Legend wrapperStyle={{ paddingTop: '20px' }} />
+                                                {metrics.activeLines.map((key, index) => (
+                                                    <Line 
+                                                        key={key} 
+                                                        type="monotone" 
+                                                        dataKey={key} 
+                                                        stroke={MULTI_COLORS[index % MULTI_COLORS.length]} 
+                                                        strokeWidth={2} 
+                                                        dot={{ r: 3, strokeWidth: 1 }}
+                                                        activeDot={{ r: 5 }} 
+                                                    />
+                                                ))}
+                                            </LineChart>
+                                        </ResponsiveContainer>
+                                    </div>
+                                </div>
+
+                                {/* Bar Charts Row: Provider & Payer */}
+                                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                    
+                                    {/* Appointments by Provider */}
+                                    <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm h-96 flex flex-col">
+                                        <h3 className="text-lg font-semibold text-slate-800 mb-4">Appointments per Provider</h3>
+                                        <div className="flex-1 w-full min-h-0">
+                                            <ResponsiveContainer width="100%" height="100%">
+                                                <BarChart data={metrics.providerChart} margin={{ top: 10, right: 10, left: -20, bottom: 40 }}>
+                                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0"/>
+                                                    <XAxis dataKey="provider" axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 11}} dy={10} angle={-35} textAnchor="end" height={60} interval={0} />
+                                                    <YAxis axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
+                                                    <Tooltip 
+                                                        cursor={{fill: '#f1f5f9'}}
+                                                        contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
+                                                    />
+                                                    <Bar dataKey="count" name="Appointments" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                                                </BarChart>
+                                            </ResponsiveContainer>
+                                        </div>
+                                    </div>
+
+                                    {/* Appointments by Payer with new local Organization filter */}
+                                    <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm h-96 flex flex-col">
+                                        <div className="flex justify-between items-center mb-4">
+                                            <h3 className="text-lg font-semibold text-slate-800">Appointments per Payer</h3>
+                                            <div className="flex items-center gap-2">
+                                                <span className="text-sm text-slate-500 font-medium">Filter:</span>
+                                                <select 
+                                                    className="bg-slate-50 border border-slate-200 text-slate-700 text-sm rounded-lg p-1.5 outline-none font-medium"
+                                                    value={payerChartOrg}
+                                                    onChange={(e) => setPayerChartOrg(e.target.value)}
+                                                >
+                                                    <option value="All">All Orgs</option>
+                                                    <option value="Lodestone">Lodestone</option>
+                                                    <option value="GLHCS">GLHCS</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div className="flex-1 w-full min-h-0">
+                                            <ResponsiveContainer width="100%" height="100%">
+                                                <BarChart data={metrics.payerChart} margin={{ top: 10, right: 10, left: -20, bottom: 40 }}>
+                                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0"/>
+                                                    <XAxis dataKey="payer" axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 11}} dy={10} angle={-35} textAnchor="end" height={60} interval={0} />
+                                                    <YAxis axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
+                                                    <Tooltip 
+                                                        cursor={{fill: '#f1f5f9'}}
+                                                        contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
+                                                    />
+                                                    <Bar dataKey="count" name="Appointments" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
+                                                </BarChart>
+                                            </ResponsiveContainer>
+                                        </div>
+                                    </div>
+
+                                </div>
+
+                                {/* Detailed Data Table */}
+                                <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+                                    <div className="px-6 py-4 border-b border-slate-200 flex justify-between items-center bg-slate-50">
+                                        <h3 className="text-lg font-semibold text-slate-800">Filtered Records</h3>
+                                        <span className="text-sm text-slate-500">Showing {filteredData.length} entries</span>
+                                    </div>
+                                    <div className="overflow-x-auto max-h-96 overflow-y-auto">
+                                        <table className="w-full text-left text-sm text-slate-600">
+                                            <thead className="text-xs uppercase bg-slate-50 text-slate-500 sticky top-0 shadow-sm z-10">
+                                                <tr>
+                                                    <th className="px-6 py-3">Company</th>
+                                                    <th className="px-6 py-3">Appt Date</th>
+                                                    <th className="px-6 py-3">Patient</th>
+                                                    <th className="px-6 py-3">Provider</th>
+                                                    <th className="px-6 py-3">Payer & ID</th>
+                                                    <th className="px-6 py-3">Notes Status</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-slate-200 bg-white">
+                                                {filteredData.slice().sort((a,b) => (b.apptDate || 0) - (a.apptDate || 0)).map((row) => (
+                                                    <tr key={row.id} className="hover:bg-slate-50">
+                                                        <td className="px-6 py-3">
+                                                            <span className={`px-2 py-1 rounded text-xs font-medium ${row.company === 'Lodestone' ? 'bg-blue-100 text-blue-700' : row.company === 'GLHCS' ? 'bg-purple-100 text-purple-700' : 'bg-slate-100 text-slate-700'}`}>
+                                                                {row.company}
+                                                            </span>
+                                                        </td>
+                                                        <td className="px-6 py-3 font-medium text-slate-800">{row.apptDateStr}</td>
+                                                        <td className="px-6 py-3">{row.patient}</td>
+                                                        <td className="px-6 py-3">{row.provider}</td>
+                                                        <td className="px-6 py-3">
+                                                            <div className="font-medium text-slate-800">{row.insurance}</div>
+                                                            <div className="text-xs text-slate-500">ID: {row.payerId || 'N/A'}</div>
+                                                        </td>
+                                                        <td className="px-6 py-3">
+                                                            {row.isNoteMissing ? (
+                                                                <span className="text-red-600 font-medium">Missing</span>
+                                                            ) : (
+                                                                <span className="text-emerald-600 font-medium">Recorded</span>
+                                                            )}
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </>
+                        )}
+                    </main>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
